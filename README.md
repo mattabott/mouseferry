@@ -56,6 +56,27 @@ sudo pacman -S scrcpy xdotool xorg-xrandr android-tools python-evdev
 sudo dnf install scrcpy xdotool xrandr android-tools python3-evdev
 ```
 
+#### Which scrcpy to install
+
+`mouseferry` launches a fresh scrcpy on **every** ferry to Android, so scrcpy's startup time is exactly the delay you feel when crossing the edge (the return trip is instant — it just kills scrcpy).
+
+- **Avoid the snap** (`snap install scrcpy`) if you can. Its sandbox adds startup overhead on every launch, and it ships its own `adb`, which can fight with your system `adb` server. In one measurement on Ubuntu 24.04 (USB, scrcpy 5.0.1), connecting to the device took ~3.4 s with the snap versus ~0.3 s with the native release.
+- **Check your distro's version.** Some distro packages are too old — e.g. Ubuntu 24.04's `apt` ships scrcpy 1.25, below the required 2.4.
+- **Native release** — if your distro's package is too old, use the official static build from the [scrcpy releases page](https://github.com/Genymobile/scrcpy/releases) (`scrcpy-linux-x86_64-vX.Y.Z.tar.gz`). It bundles its own `adb`; if that differs from your system `adb`, point scrcpy at the system one so the adb server isn't restarted on every launch:
+
+  ```bash
+  VER=v5.0.1   # pick the latest from the releases page
+  mkdir -p ~/.local/opt ~/.local/bin
+  tar xzf scrcpy-linux-x86_64-$VER.tar.gz -C ~/.local/opt
+  cat > ~/.local/bin/scrcpy <<EOF
+  #!/bin/sh
+  export ADB="\${ADB:-/usr/bin/adb}"
+  exec "\$HOME/.local/opt/scrcpy-linux-x86_64-$VER/scrcpy" "\$@"
+  EOF
+  chmod +x ~/.local/bin/scrcpy
+  which scrcpy   # must print ~/.local/bin/scrcpy, i.e. come before /snap/bin in PATH
+  ```
+
 Then add yourself to the `input` group (for the return-sweep detection):
 ```bash
 sudo usermod -aG input "$USER"
@@ -223,7 +244,7 @@ Run `mouseferry --help` for the full flag reference.
 ## How it works, under the hood
 
 1. A main thread polls `xdotool getmouselocation` every `poll_ms` milliseconds. When the X coordinate sits within `threshold` pixels of the configured edge, a scrcpy subprocess is launched with `--mouse=uhid --no-video --no-audio` and its window is focused via `xdotool windowactivate` — SDL grabs the pointer.
-2. A second thread opens the physical mouse node through **evdev** and sums the recent `REL_X` deltas in a sliding `RETURN_WINDOW` (300 ms). When the net movement in the "back to PC" direction exceeds `return_sensitivity`, the return is fired: scrcpy is terminated (removing the UHID device and its phantom cursor), the previously focused window is restored, and the pointer is warped back to a sensible spot on the desktop.
+2. A second thread opens every physical pointer node (`REL_X` + `BTN_LEFT`) through **evdev** — laptops often expose a touchpad mouse-emulation node next to the real mouse — and sums the recent `REL_X` deltas in a sliding `RETURN_WINDOW` (300 ms). When the net movement in the "back to PC" direction exceeds `return_sensitivity`, the return is fired: scrcpy is terminated (removing the UHID device and its phantom cursor), the previously focused window is restored, and the pointer is warped back to a sensible spot on the desktop.
 3. A short `CAPTURE_SETTLE` grace period after entry prevents the initial SDL grab from being mistaken for a sweep.
 
 The evdev path is what makes this work at all: once SDL grabs the pointer, X11 stops reporting motion to normal clients like `xdotool`.
@@ -239,6 +260,7 @@ The evdev path is what makes this work at all: once SDL grabs the pointer, X11 s
 - **`ERROR: no mouse found in /dev/input`** — You are not in the `input` group. Run `sudo usermod -aG input $USER`, log out, log back in.
 - **The cursor enters Android but never comes back** — `return_sensitivity` is too high, or your mouse DPI is very low. Halve the value and retest.
 - **The cursor bounces to Android by accident** — `return_sensitivity` is too low, or `threshold` is too aggressive. Try `threshold = 1` and raise `return_sensitivity`.
+- **Ferrying to Android is slow (seconds) while the return is instant** — scrcpy's startup is the bottleneck. If `which scrcpy` points to `/snap/bin`, switch to the native release (see [Which scrcpy to install](#which-scrcpy-to-install)). Wireless ADB also adds latency.
 - **scrcpy window doesn't focus** — some tiling WMs intercept focus requests; try a floating rule for windows with title `mouseferry`.
 
 ## Contributing
